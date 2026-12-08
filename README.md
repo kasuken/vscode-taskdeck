@@ -22,9 +22,6 @@
 - **Narrow the list.** Filter by task name, source, folder, or workspace, or open a task with Quick Pick.
 - **Get back to the source.** Open a task's `tasks.json`, `package.json`, or `build.xml` when available.
 
-> [!NOTE]
-> The tree view, task sequences, task-specific icons, Ant default task, and custom status-bar colors described below are on `main` and are not yet included in Marketplace release 0.16.0.
-
 ## Get started
 
 TaskDeck requires VS Code **1.106.0 or later**.
@@ -57,7 +54,7 @@ Hide task sources with `taskdeck.excludeSources` in VS Code settings:
 }
 ```
 
-In the current development version, a task's pinned status-bar button can use a hex color from `.vscode/tasks.json`:
+A task's pinned status-bar button can use a hex color from `.vscode/tasks.json`:
 
 ```json
 {

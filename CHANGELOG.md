@@ -1,8 +1,14 @@
 # Change Log
 
-## [Unreleased]
+## [0.17.0] - 2026-12-08
 ### Added
 - **Tree view mode** — switch between a grouped list and a workspace tree, while keeping favorite and recent tasks in their workspace group.
+- **Task sequences** — save an ordered series of tasks for a workspace and run them one after another.
+- **Ant default targets** — run a project's default target without supplying a target name.
+- **Pinned task colors** — configure a status-bar button color in a task's `options.statusbar.color`.
+
+### Changed
+- **Task icons** — distinguish Python, Java, batch, and other task types in the task list.
 
 ## [0.16.0] - 2026-12-08
 ### Added
