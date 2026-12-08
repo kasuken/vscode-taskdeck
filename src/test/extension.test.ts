@@ -6,7 +6,11 @@ import * as vscode from 'vscode';
 import {
   createPackageScriptExecution,
   createStableTaskId,
+  getTaskIconName,
+  parseAntDefaultTarget,
+  parseTaskStatusBarColors,
   resolvePackageManager,
+  runTasksSequentially,
   TaskTreeProvider
 } from '../extension';
 
@@ -117,6 +121,131 @@ suite('TaskDeck task identity', () => {
     assert.deepStrictEqual(execution.args, ['run', 'build; echo unsafe']);
     assert.strictEqual(execution.options?.cwd, 'C:\\workspace');
   });
+
+  test('reads Ant default targets with either quote style', () => {
+    assert.strictEqual(parseAntDefaultTarget('<project name="demo" default=\'compile\'>'), 'compile');
+    assert.strictEqual(parseAntDefaultTarget('<project\n default = "build">'), 'build');
+    assert.strictEqual(parseAntDefaultTarget('<project name="demo">'), undefined);
+  });
+
+  test('creates an Ant default task that runs without a target argument', () => {
+    const provider = new TaskTreeProvider(new TestMemento());
+    const task = provider.createAntTask({
+      name: 'compile',
+      isDefault: true,
+      buildXmlPath: path.join(os.tmpdir(), 'build.xml'),
+      folderName: 'demo',
+      workspacePath: path.join(os.tmpdir(), 'demo')
+    });
+
+    assert.strictEqual(task.name, 'Default: compile');
+    assert.ok(task.execution instanceof vscode.ShellExecution);
+    assert.deepStrictEqual((task.execution as vscode.ShellExecution).args, []);
+  });
+
+  test('uses distinct icons for Python, batch, and Java tasks', () => {
+    const createTask = (command: string, args: string[] = []) => new vscode.Task(
+      { type: 'shell' },
+      vscode.TaskScope.Workspace,
+      command,
+      'test',
+      new vscode.ProcessExecution(command, args)
+    );
+
+    assert.strictEqual(getTaskIconName(createTask('python', ['script.py'])), 'symbol-method');
+    assert.strictEqual(getTaskIconName(createTask('cmd.exe', ['/c', 'build.bat'])), 'terminal');
+    assert.strictEqual(getTaskIconName(createTask('java', ['-jar', 'app.jar'])), 'symbol-class');
+  });
+
+  test('reads pinned task colors from JSONC task definitions', () => {
+    const colors = parseTaskStatusBarColors(`{
+      // VS Code task files allow comments and trailing commas.
+      "tasks": [{
+        "label": "devcontainer",
+        "options": { "statusbar": { "color": "#00ff2a" } }
+      },],
+    }`);
+
+    assert.strictEqual(colors.get('devcontainer'), '#00ff2a');
+  });
+});
+
+suite('TaskDeck view mode', () => {
+  test('defaults to list and persists the selected mode', async () => {
+    const memento = new TestMemento();
+    const provider = new TaskTreeProvider(memento);
+    assert.strictEqual(provider.getViewMode(), 'list');
+
+    await provider.setViewMode('tree');
+
+    assert.strictEqual(new TaskTreeProvider(memento).getViewMode(), 'tree');
+  });
+
+  test('keeps recent favorites in their repository with distinct tree item IDs', async () => {
+    const provider = new TaskTreeProvider(new TestMemento());
+    const folder: vscode.WorkspaceFolder = {
+      uri: vscode.Uri.file(path.join(os.tmpdir(), 'taskdeck-repository')),
+      name: 'taskdeck-repository',
+      index: 0
+    };
+    const makeTask = (name: string) => new vscode.Task(
+      { type: 'shell', name },
+      folder,
+      name,
+      'test',
+      new vscode.ShellExecution(`echo ${name}`)
+    );
+    const recentTask = makeTask('recent');
+    const favoriteTask = makeTask('favorite');
+    const bothTask = makeTask('both');
+    const pinnedTask = makeTask('pinned');
+    const models = [recentTask, favoriteTask, bothTask, pinnedTask].map(task => provider.createTaskModel(task));
+    provider['tasks'] = models;
+    provider['tasksLoaded'] = true;
+
+    for (const task of [recentTask, bothTask, pinnedTask]) {
+      const execution: vscode.TaskExecution = { task, terminate: () => undefined };
+      await provider.startTask(execution, 1_000);
+      await provider.finishTask(execution, 2_000);
+    }
+    await provider.toggleFavorite(models[1]);
+    await provider.toggleFavorite(models[2]);
+    await provider.toggleTaskbarPin(models[3]);
+    await provider.setViewMode('tree');
+
+    const roots = await provider.getChildren();
+    const favorites = roots.find(item => item.label === 'Favorites');
+    const recent = roots.find(item => item.label === 'Recent');
+    const repository = roots.find(item => item.groupKind === 'repository');
+    const pinned = roots.find(item => item.label === 'Pinned');
+    assert.ok(favorites && recent && repository && pinned);
+    const favoriteItems = await provider.getChildren(favorites);
+    const recentItems = await provider.getChildren(recent);
+    const repositoryItems = await provider.getChildren(repository);
+    const pinnedItems = await provider.getChildren(pinned);
+    assert.deepStrictEqual(favoriteItems.map(item => item.label), ['favorite', 'both']);
+    assert.deepStrictEqual(recentItems.map(item => item.label), ['both', 'recent']);
+    assert.deepStrictEqual(repositoryItems.map(item => item.label), ['recent', 'favorite', 'both']);
+    assert.deepStrictEqual(pinnedItems.map(item => item.label), ['pinned']);
+    const ids = [...favoriteItems, ...recentItems, ...repositoryItems, ...pinnedItems].map(item => item.id);
+    assert.strictEqual(new Set(ids).size, ids.length);
+    assert.deepStrictEqual(provider.getRecentTasks(models).map(task => task.label), ['recent']);
+
+    await provider.setFilter('both');
+    const filteredRoots = await provider.getChildren();
+    for (const group of filteredRoots) {
+      assert.deepStrictEqual((await provider.getChildren(group)).map(item => item.label), ['both']);
+    }
+    assert.strictEqual(filteredRoots.length, 3);
+
+    await provider.setFilter('');
+    await provider.setViewMode('list');
+    const listRoots = await provider.getChildren();
+    const listRecent = listRoots.find(item => item.label === 'Recent');
+    assert.ok(listRecent);
+    assert.deepStrictEqual((await provider.getChildren(listRecent)).map(item => item.label), ['recent']);
+    assert.ok(!listRoots.some(item => item.groupKind === 'repository'));
+  });
 });
 
 suite('TaskDeck execution history', () => {
@@ -152,5 +281,32 @@ suite('TaskDeck execution history', () => {
       [['succeeded', 0, 2_500], ['terminated', undefined, 4_000]]
     );
     assert.strictEqual(provider.getRecentTaskEntries([provider.createTaskModel(task)])[0].historyEntry.status, 'terminated');
+  });
+});
+
+suite('TaskDeck task sequences', () => {
+  test('persists sequence names and task order in workspace state', async () => {
+    const workspaceState = new TestMemento();
+    const provider = new TaskTreeProvider(new TestMemento(), workspaceState);
+    await provider.addTaskSequence('Build and package', ['clean', 'build', 'package']);
+
+    const reopenedProvider = new TaskTreeProvider(new TestMemento(), workspaceState);
+    assert.deepStrictEqual(reopenedProvider.getTaskSequences().map(sequence => [sequence.name, sequence.taskIds]), [
+      ['Build and package', ['clean', 'build', 'package']]
+    ]);
+  });
+
+  test('runs sequence tasks in order and stops after a failure', async () => {
+    const completed: string[] = [];
+    await assert.rejects(
+      runTasksSequentially(['clean', 'build', 'package'], async task => {
+        completed.push(task);
+        if (task === 'build') {
+          throw new Error('build failed');
+        }
+      }),
+      /build failed/
+    );
+    assert.deepStrictEqual(completed, ['clean', 'build']);
   });
 });

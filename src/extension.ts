@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
+import { randomUUID } from 'crypto';
+import { parse, type ParseError } from 'jsonc-parser';
 
 // Data models
 interface TaskItemModel {
@@ -10,6 +12,7 @@ interface TaskItemModel {
   folderName?: string;
   workspacePath?: string;
   packageManager?: PackageManager;
+  statusBarColor?: string;
   definitionUri?: vscode.Uri;
   vscodeTask: vscode.Task;
 }
@@ -28,6 +31,7 @@ interface NpmScript {
 interface AntTarget {
   name: string;
   description?: string;
+  isDefault?: boolean;
   buildXmlPath: string;
   folderName: string;
   workspacePath: string;
@@ -50,10 +54,22 @@ interface RunningTask {
   historyEntry: HistoryEntry;
 }
 
-type TaskGroupKind = 'npmScripts' | 'npmWorkspace' | 'npmPackage' | 'antTargets' | 'source' | 'running';
+interface TaskSequence {
+  id: string;
+  name: string;
+  taskIds: string[];
+}
+
+type TaskGroupKind = 'npmScripts' | 'npmWorkspace' | 'npmPackage' | 'antTargets' | 'source' | 'running' | 'repository' | 'sequences';
+
+export type ViewMode = 'list' | 'tree';
+
+const VIEW_MODE_STATE_KEY = 'taskdeck.viewMode';
+const NO_REPOSITORY_KEY = 'global';
 
 interface TaskQuickPickItem extends vscode.QuickPickItem {
   taskId?: string;
+  finishSequence?: boolean;
 }
 
 function sortTaskDefinition(value: unknown): unknown {
@@ -135,6 +151,92 @@ function parsePackageManager(value: unknown): PackageManager | undefined {
     : undefined;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+export function parseTaskStatusBarColors(content: string): Map<string, string> {
+  const errors: ParseError[] = [];
+  const configuration = asRecord(parse(content, errors, { allowTrailingComma: true }));
+  if (errors.length > 0) {
+    throw new Error('Invalid tasks.json syntax');
+  }
+
+  const taskDefinitions = configuration?.tasks;
+  if (!Array.isArray(taskDefinitions)) {
+    return new Map();
+  }
+
+  const colors = new Map<string, string>();
+  for (const rawDefinition of taskDefinitions) {
+    const definition = asRecord(rawDefinition);
+    const options = asRecord(definition?.options);
+    const statusbar = asRecord(options?.statusbar);
+    const taskName = definition?.label ?? definition?.taskName;
+    const color = statusbar?.color;
+    if (typeof taskName !== 'string' || typeof color !== 'string') {
+      continue;
+    }
+    if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)) {
+      console.error(`Ignoring invalid status bar color for task "${taskName}": ${color}`);
+      continue;
+    }
+    colors.set(taskName, color);
+  }
+  return colors;
+}
+
+export function parseAntDefaultTarget(content: string): string | undefined {
+  const projectAttributes = content.match(/<project\b([^>]*)>/i)?.[1];
+  return projectAttributes?.match(/\bdefault\s*=\s*(["'])(.*?)\1/i)?.[2];
+}
+
+export function getTaskIconName(task: vscode.Task): string {
+  const execution = task.execution;
+  const command = execution instanceof vscode.ShellExecution
+    ? execution.command
+    : execution instanceof vscode.ProcessExecution
+      ? execution.process
+      : '';
+  const executable = typeof command === 'string' ? command : command?.value ?? '';
+  const argumentsText = execution instanceof vscode.ShellExecution
+    ? (execution.args ?? []).map(argument => typeof argument === 'string' ? argument : argument.value).join(' ')
+    : execution instanceof vscode.ProcessExecution
+      ? (execution.args ?? []).join(' ')
+      : '';
+  const taskText = `${executable} ${argumentsText} ${task.name} ${task.definition.type}`.toLowerCase();
+
+  if (/\bpython(?:\d+(?:\.\d+)*)?(?:\.exe)?\b|\bpy(?:\.exe)?\b/.test(taskText)) {
+    return 'symbol-method';
+  }
+  if (/\.(?:bat|cmd)\b|\bcmd(?:\.exe)?\b|\bbatch\b/.test(taskText)) {
+    return 'terminal';
+  }
+  if (/\b(?:java|javac|mvn|mvnw|gradle|gradlew)\b/.test(taskText)) {
+    return 'symbol-class';
+  }
+
+  const source = task.source.toLowerCase();
+  if (source === 'npm' || source === 'npm script') {
+    return 'package';
+  }
+  if (source === 'ant') {
+    return 'symbol-event';
+  }
+  if (source === 'shell') {
+    return 'terminal';
+  }
+  if (source === 'gulp') {
+    return 'beaker';
+  }
+  if (source === 'grunt' || source === 'jake') {
+    return 'tools';
+  }
+  return 'play-circle';
+}
+
 export function createPackageScriptExecution(
   packageManager: PackageManager,
   scriptName: string,
@@ -143,14 +245,24 @@ export function createPackageScriptExecution(
   return new vscode.ShellExecution(packageManager, ['run', scriptName], { cwd });
 }
 
+export async function runTasksSequentially<T>(
+  tasks: readonly T[],
+  runTask: (task: T) => Promise<void>
+): Promise<void> {
+  for (const task of tasks) {
+    await runTask(task);
+  }
+}
+
 // Tree item types
-type TreeItemType = 'group' | 'task';
+type TreeItemType = 'group' | 'task' | 'sequence';
 
 class TaskTreeItem extends vscode.TreeItem {
   public taskModel?: TaskItemModel;
   public taskId?: string;
   public groupKind?: TaskGroupKind;
   public groupTasks?: TaskItemModel[];
+  public taskSequence?: TaskSequence;
   public execution?: vscode.TaskExecution;
   public runningTask?: RunningTask;
   public historyEntry?: HistoryEntry;
@@ -165,6 +277,7 @@ class TaskTreeItem extends vscode.TreeItem {
       groupTasks?: TaskItemModel[];
       runningTask?: RunningTask;
       historyEntry?: HistoryEntry;
+      taskSequence?: TaskSequence;
     } = {}
   ) {
     super(label, collapsibleState);
@@ -174,6 +287,7 @@ class TaskTreeItem extends vscode.TreeItem {
     this.runningTask = options.runningTask;
     this.execution = options.runningTask?.execution;
     this.historyEntry = options.historyEntry;
+    this.taskSequence = options.taskSequence;
 
     if (itemType === 'task' && taskModel) {
       this.contextValue = options.runningTask ? 'runningTask' : 'task';
@@ -184,6 +298,16 @@ class TaskTreeItem extends vscode.TreeItem {
     } else if (itemType === 'group') {
       this.contextValue = 'group';
       this.id = `group-${options.groupKind ?? ''}-${label}-${options.groupTasks?.[0]?.workspacePath ?? ''}-${options.groupTasks?.[0]?.folderName ?? ''}`;
+    } else if (itemType === 'sequence' && options.taskSequence) {
+      this.contextValue = 'taskSequence';
+      this.id = `sequence-${options.taskSequence.id}`;
+      this.description = `${options.taskSequence.taskIds.length} tasks`;
+      this.tooltip = `Runs tasks in order:\n${options.taskSequence.name}`;
+      this.command = {
+        command: 'taskdeck.runTaskSequence',
+        title: 'Run Task Sequence',
+        arguments: [this]
+      };
     }
   }
 }
@@ -199,6 +323,7 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
   private history: HistoryEntry[] = [];
   private filterText: string = '';
   private taskbarPinned: Set<string> = new Set();
+  private taskSequences: TaskSequence[] = [];
   private runningTasks = new Map<vscode.TaskExecution, RunningTask>();
   private taskExitCodes = new Map<vscode.TaskExecution, number | undefined>();
   private nextRunningTaskId = 0;
@@ -206,11 +331,119 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
   private tasksLoaded = false;
   private loadingTasks: Promise<void> | undefined;
   private reloadRequested = false;
+  private viewMode: ViewMode = 'list';
 
-  constructor(private globalState: vscode.Memento) {
+  constructor(
+    private globalState: vscode.Memento,
+    private workspaceState: vscode.Memento = globalState
+  ) {
     this.loadFavorites();
     this.loadHistory();
     this.loadTaskbarPinned();
+    this.loadTaskSequences();
+    this.viewMode = this.globalState.get<ViewMode>(VIEW_MODE_STATE_KEY, 'list') === 'tree' ? 'tree' : 'list';
+  }
+
+  private loadTaskSequences(): void {
+    const stored = this.workspaceState.get<unknown>('taskdeck.taskSequences', []);
+    if (!Array.isArray(stored)) {
+      console.error('Ignoring invalid saved task sequences.');
+      return;
+    }
+
+    this.taskSequences = stored.filter((value): value is TaskSequence => {
+      const sequence = asRecord(value);
+      return typeof sequence?.id === 'string' &&
+        typeof sequence.name === 'string' &&
+        Array.isArray(sequence.taskIds) &&
+        sequence.taskIds.every(taskId => typeof taskId === 'string');
+    });
+    if (this.taskSequences.length !== stored.length) {
+      console.error('Ignoring invalid saved task sequence entries.');
+    }
+  }
+
+  getTaskSequences(): TaskSequence[] {
+    return this.taskSequences.map(sequence => ({ ...sequence, taskIds: [...sequence.taskIds] }));
+  }
+
+  async addTaskSequence(name: string, taskIds: string[]): Promise<TaskSequence> {
+    const sequence: TaskSequence = { id: randomUUID(), name, taskIds: [...taskIds] };
+    this.taskSequences.push(sequence);
+    await this.workspaceState.update('taskdeck.taskSequences', this.taskSequences);
+    this.refresh();
+    return sequence;
+  }
+
+  async removeTaskSequence(sequenceId: string): Promise<void> {
+    this.taskSequences = this.taskSequences.filter(sequence => sequence.id !== sequenceId);
+    await this.workspaceState.update('taskdeck.taskSequences', this.taskSequences);
+    this.refresh();
+  }
+
+  getViewMode(): ViewMode {
+    return this.viewMode;
+  }
+
+  async setViewMode(viewMode: ViewMode): Promise<void> {
+    if (this.viewMode === viewMode) {
+      return;
+    }
+
+    this.viewMode = viewMode;
+    await this.globalState.update(VIEW_MODE_STATE_KEY, viewMode);
+    this.refresh();
+  }
+
+  private getRepositoryKey(task: TaskItemModel): string {
+    const scope = task.vscodeTask.scope;
+    return scope && typeof scope !== 'number' ? scope.uri.fsPath : NO_REPOSITORY_KEY;
+  }
+
+  private createRepositoryGroups(tasks: TaskItemModel[]): TaskTreeItem[] {
+    const tasksByRepository = new Map<string, TaskItemModel[]>();
+    for (const task of tasks) {
+      const key = this.getRepositoryKey(task);
+      const repositoryTasks = tasksByRepository.get(key) ?? [];
+      repositoryTasks.push(task);
+      tasksByRepository.set(key, repositoryTasks);
+    }
+
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const order = (key: string): number => {
+      const index = folders.findIndex(folder => folder.uri.fsPath === key);
+      return index === -1 ? folders.length : index;
+    };
+
+    return Array.from(tasksByRepository.keys())
+      .sort((left, right) => order(left) - order(right) || left.localeCompare(right))
+      .map(key => {
+        const folder = folders.find(candidate => candidate.uri.fsPath === key);
+        const label = key === NO_REPOSITORY_KEY ? 'Global' : folder?.name ?? path.basename(key);
+        const group = new TaskTreeItem(label, vscode.TreeItemCollapsibleState.Expanded, 'group', undefined, {
+          groupKind: 'repository',
+          groupTasks: tasksByRepository.get(key)
+        });
+        group.id = `group-repository-${key}`;
+        group.iconPath = new vscode.ThemeIcon(key === NO_REPOSITORY_KEY ? 'globe' : 'repo');
+        if (folder) {
+          group.tooltip = folder.uri.fsPath;
+        }
+        return group;
+      });
+  }
+
+  private createRepositoryTaskItem(task: TaskItemModel): TaskTreeItem {
+    const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task);
+    item.id = `repository-${task.id}`;
+    const isPackageTask = task.source === 'npm script' || task.source === 'ant';
+    const packagePath = isPackageTask && task.folderName && task.folderName !== '.' ? task.folderName : undefined;
+    item.iconPath = new vscode.ThemeIcon(getTaskIconName(task.vscodeTask));
+    item.description = [task.source === 'npm script' ? task.packageManager ?? 'npm' : task.source, packagePath]
+      .filter(Boolean)
+      .join(' - ');
+    item.tooltip = this.getTaskTooltip(task);
+    return item;
   }
 
   refresh(): void {
@@ -252,10 +485,18 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
   private async loadTasksInternal(): Promise<void> {
     try {
       const allTasks = await vscode.tasks.fetchTasks();
+      const taskStatusBarColors = await this.loadTaskStatusBarColors();
       // Filter out built-in npm tasks since we load them separately with enhanced info
       this.tasks = allTasks
         .filter(task => task.source !== 'npm')
-        .map(task => this.createTaskModel(task));
+        .map(task => {
+          const taskModel = this.createTaskModel(task);
+          const workspacePath = this.getTaskWorkspacePath(task);
+          taskModel.statusBarColor = workspacePath
+            ? taskStatusBarColors.get(workspacePath)?.get(task.name)
+            : undefined;
+          return taskModel;
+        });
       
       // Load npm scripts separately with enhanced workspace/folder info
       await Promise.all([this.loadNpmScripts(), this.loadAntTargets()]);
@@ -266,6 +507,34 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
     } finally {
       this.refresh();
     }
+  }
+
+  private async loadTaskStatusBarColors(): Promise<Map<string, Map<string, string>>> {
+    const colorsByWorkspace = new Map<string, Map<string, string>>();
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      const tasksJsonPath = path.join(folder.uri.fsPath, '.vscode', 'tasks.json');
+      if (!fs.existsSync(tasksJsonPath)) {
+        continue;
+      }
+
+      try {
+        const content = await fs.promises.readFile(tasksJsonPath, 'utf8');
+        colorsByWorkspace.set(folder.uri.fsPath, parseTaskStatusBarColors(content));
+      } catch (error) {
+        console.error(`Failed to read task status bar colors from ${tasksJsonPath}:`, error);
+      }
+    }
+    return colorsByWorkspace;
+  }
+
+  private getTaskWorkspacePath(task: vscode.Task): string | undefined {
+    if (task.scope && typeof task.scope !== 'number') {
+      return task.scope.uri.fsPath;
+    }
+    if (task.scope === vscode.TaskScope.Workspace && vscode.workspace.workspaceFolders?.length === 1) {
+      return vscode.workspace.workspaceFolders[0].uri.fsPath;
+    }
+    return undefined;
   }
 
   async loadNpmScripts(): Promise<void> {
@@ -392,6 +661,16 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
           const buildDir = path.dirname(file.fsPath);
           const relativePath = path.relative(folder.uri.fsPath, buildDir);
           const folderName = relativePath || folder.name;
+          const defaultTarget = parseAntDefaultTarget(content);
+          if (defaultTarget) {
+            antTargets.push({
+              name: defaultTarget,
+              isDefault: true,
+              buildXmlPath: file.fsPath,
+              folderName,
+              workspacePath: folder.uri.fsPath
+            });
+          }
 
           const targetRegex = /<target\s+([^>]*)>/g;
           let match;
@@ -431,16 +710,17 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
     const buildDir = path.dirname(antTarget.buildXmlPath);
     const definition: vscode.TaskDefinition = {
       type: 'ant',
-      target: antTarget.name,
+      target: antTarget.isDefault ? '' : antTarget.name,
       path: buildDir
     };
 
+    const taskName = antTarget.isDefault ? `Default: ${antTarget.name}` : antTarget.name;
     const task = new vscode.Task(
       definition,
       workspaceFolder || vscode.TaskScope.Workspace,
-      antTarget.name,
+      taskName,
       'ant',
-      new vscode.ShellExecution('ant', [antTarget.name], { cwd: buildDir })
+      new vscode.ShellExecution('ant', antTarget.isDefault ? [] : [antTarget.name], { cwd: buildDir })
     );
 
     return task;
@@ -554,6 +834,13 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
         runningGroup.iconPath = new vscode.ThemeIcon('debug-start');
         result.push(runningGroup);
       }
+      if (this.taskSequences.length > 0) {
+        const sequencesGroup = new TaskTreeItem('Task Sequences', vscode.TreeItemCollapsibleState.Expanded, 'group', undefined, {
+          groupKind: 'sequences'
+        });
+        sequencesGroup.iconPath = new vscode.ThemeIcon('list-ordered');
+        result.push(sequencesGroup);
+      }
 
       // Create a map of task IDs for quick lookup
       const taskMap = new Map<string, TaskItemModel>();
@@ -582,7 +869,7 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
       }
 
       // Recent group
-      const recentTasks = this.getRecentTasks(allFilteredTasks);
+      const recentTasks = this.getRecentTasks(allFilteredTasks, this.viewMode === 'tree');
 
       if (recentTasks.length > 0) {
         const recentGroup = new TaskTreeItem('Recent', vscode.TreeItemCollapsibleState.Expanded, 'group');
@@ -593,6 +880,12 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
       // npm scripts group (only show if there are npm scripts)
       const recentIds = new Set(recentTasks.map(task => task.id));
       const pinnedIds = new Set(pinnedTasks.map(t => t.id));
+
+      if (this.viewMode === 'tree') {
+        const repositoryTasks = allFilteredTasks.filter(task => !pinnedIds.has(task.id));
+        result.push(...this.createRepositoryGroups(repositoryTasks));
+        return result;
+      }
       
       if (filteredNpmScripts.length > 0) {
         const npmScriptsToShow = filteredNpmScripts.filter(t => !this.favorites.includes(t.id) && !pinnedIds.has(t.id) && !recentIds.has(t.id));
@@ -679,6 +972,16 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
           item.iconPath = new vscode.ThemeIcon('loading~spin');
           return item;
         });
+      } else if (element.groupKind === 'repository') {
+        return (element.groupTasks ?? []).map(task => this.createRepositoryTaskItem(task));
+      } else if (element.groupKind === 'sequences') {
+        return this.getTaskSequences().map(sequence => {
+          const item = new TaskTreeItem(sequence.name, vscode.TreeItemCollapsibleState.None, 'sequence', undefined, {
+            taskSequence: sequence
+          });
+          item.iconPath = new vscode.ThemeIcon('list-ordered');
+          return item;
+        });
       } else if (element.groupKind === 'npmScripts') {
         return this.createNpmWorkspaceGroups(element.groupTasks ?? []);
       } else if (element.groupKind === 'npmWorkspace') {
@@ -688,13 +991,13 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
       } else if (element.groupKind === 'source') {
         return (element.groupTasks ?? []).map(task => {
           const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task);
-          item.iconPath = new vscode.ThemeIcon('play-circle');
+          item.iconPath = new vscode.ThemeIcon(getTaskIconName(task.vscodeTask));
           return item;
         });
       } else if (element.groupKind === 'antTargets') {
         return (element.groupTasks ?? []).map(task => {
           const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task);
-          item.iconPath = new vscode.ThemeIcon('symbol-event');
+          item.iconPath = new vscode.ThemeIcon(getTaskIconName(task.vscodeTask));
           item.tooltip = this.getTaskTooltip(task);
           return item;
         });
@@ -702,23 +1005,29 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
         const favoriteTasks = this.getFavoriteTasks(allFilteredTasks);
         return favoriteTasks.map(task => {
           const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task);
+          if (this.viewMode === 'tree') {
+            item.id = `favorite-${task.id}`;
+          }
           item.contextValue = 'favoriteTask';
-          item.iconPath = new vscode.ThemeIcon('star-full');
+          item.iconPath = new vscode.ThemeIcon(getTaskIconName(task.vscodeTask));
           return item;
         });
       } else if (element.label === 'Pinned') {
         const pinnedTasks = allFilteredTasks.filter(t => this.taskbarPinned.has(t.id) && !this.favorites.includes(t.id));
         return pinnedTasks.map(task => {
           const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task);
-          item.iconPath = new vscode.ThemeIcon('pinned');
+          item.iconPath = new vscode.ThemeIcon(getTaskIconName(task.vscodeTask));
           return item;
         });
       } else if (element.label === 'Recent') {
-        const recentEntries = this.getRecentTaskEntries(allFilteredTasks);
+        const recentEntries = this.getRecentTaskEntries(allFilteredTasks, this.viewMode === 'tree');
 
         return recentEntries.map(({ task, historyEntry }) => {
           const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task, { historyEntry });
-          item.iconPath = new vscode.ThemeIcon('history');
+          if (this.viewMode === 'tree') {
+            item.id = `recent-${task.id}`;
+          }
+          item.iconPath = new vscode.ThemeIcon(getTaskIconName(task.vscodeTask));
           item.description = `${task.source}${task.folderName ? ` - ${task.folderName}` : ''} - ${this.formatHistoryEntry(historyEntry)}`;
           item.tooltip = `${this.getTaskTooltip(task)}\n${this.formatHistoryEntry(historyEntry)}`;
           return item;
@@ -831,7 +1140,7 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
 
   private createNpmTaskItem(task: TaskItemModel): TaskTreeItem {
     const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task);
-    item.iconPath = new vscode.ThemeIcon('package');
+    item.iconPath = new vscode.ThemeIcon(getTaskIconName(task.vscodeTask));
     item.description = `${task.packageManager ?? 'npm'}${task.folderName ? ` - ${task.folderName}` : ''}`;
     item.tooltip = `${this.getTaskTooltip(task)}\nPackage manager: ${task.packageManager ?? 'npm'}`;
     return item;
@@ -945,11 +1254,14 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
       .filter((task): task is TaskItemModel => task !== undefined);
   }
 
-  getRecentTasks(tasks: TaskItemModel[]): TaskItemModel[] {
-    return this.getRecentTaskEntries(tasks).map(entry => entry.task);
+  getRecentTasks(tasks: TaskItemModel[], includeFavorites = false): TaskItemModel[] {
+    return this.getRecentTaskEntries(tasks, includeFavorites).map(entry => entry.task);
   }
 
-  getRecentTaskEntries(tasks: TaskItemModel[]): Array<{ task: TaskItemModel; historyEntry: HistoryEntry }> {
+  getRecentTaskEntries(
+    tasks: TaskItemModel[],
+    includeFavorites = false
+  ): Array<{ task: TaskItemModel; historyEntry: HistoryEntry }> {
     const tasksById = new Map(tasks.map(task => [task.id, task]));
     const runningTaskIds = new Set(this.getRunningTasks().map(task => task.task.id));
     const seen = new Set<string>();
@@ -963,7 +1275,7 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
         continue;
       }
       const task = tasksById.get(historyEntry.taskId);
-      if (task && !this.favorites.includes(task.id) && !this.taskbarPinned.has(task.id)) {
+      if (task && (includeFavorites || !this.favorites.includes(task.id)) && !this.taskbarPinned.has(task.id)) {
         recent.push({ task, historyEntry });
       }
       if (recent.length === 10) {
@@ -1235,7 +1547,7 @@ export function activate(context: vscode.ExtensionContext) {
   console.log('TaskDeck extension is now active!');
 
   // Create the tree data provider
-  const treeProvider = new TaskTreeProvider(context.globalState);
+  const treeProvider = new TaskTreeProvider(context.globalState, context.workspaceState);
 
   // Create the tree view with drag-and-drop for favorite reordering
   const dragAndDropController = new FavoriteDragAndDropController(treeProvider);
@@ -1265,6 +1577,9 @@ export function activate(context: vscode.ExtensionContext) {
     pinnedTasks.forEach((task, index) => {
       const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99 - index);
       item.text = `$(play-circle) ${task.label}`;
+      if (task.statusBarColor) {
+        item.color = task.statusBarColor;
+      }
       item.tooltip = `Run: ${task.label}\nSource: ${task.source}${task.folderName ? `\nFolder: ${task.folderName}` : ''}\nRight-click to unpin`;
       item.command = {
         command: 'taskdeck.runTaskFromTaskbar',
@@ -1351,6 +1666,22 @@ export function activate(context: vscode.ExtensionContext) {
     await vscode.commands.executeCommand('setContext', 'taskdeck.hasFilter', Boolean(filterText));
   }
 
+  async function updateViewModeContext(): Promise<void> {
+    await vscode.commands.executeCommand('setContext', 'taskdeck.viewMode', treeProvider.getViewMode());
+  }
+
+  for (const viewMode of ['list', 'tree'] as const) {
+    context.subscriptions.push(
+      vscode.commands.registerCommand(
+        viewMode === 'tree' ? 'taskdeck.viewAsTree' : 'taskdeck.viewAsList',
+        async () => {
+          await treeProvider.setViewMode(viewMode);
+          await updateViewModeContext();
+        }
+      )
+    );
+  }
+
   async function updateSelectionContext(selection: readonly TaskTreeItem[]): Promise<void> {
     const hasRunnableTasks = selection.some(item => item.taskModel !== undefined);
     const hasRunningTasks = selection.some(item => item.execution !== undefined);
@@ -1387,6 +1718,92 @@ export function activate(context: vscode.ExtensionContext) {
     }
   }
 
+  async function executeTaskAndWait(taskModel: TaskItemModel): Promise<number | undefined> {
+    const processTask = taskModel.vscodeTask.execution instanceof vscode.ShellExecution ||
+      taskModel.vscodeTask.execution instanceof vscode.ProcessExecution;
+
+    return new Promise<number | undefined>((resolve, reject) => {
+      let execution: vscode.TaskExecution | undefined;
+      let earlyResult: { execution: vscode.TaskExecution; exitCode?: number } | undefined;
+      const subscriptions: vscode.Disposable[] = [];
+      const dispose = () => subscriptions.forEach(subscription => subscription.dispose());
+      const finish = (endedExecution: vscode.TaskExecution, exitCode?: number) => {
+        const matchesTask = execution
+          ? endedExecution === execution
+          : createStableTaskId(endedExecution.task) === taskModel.id;
+        if (!matchesTask) {
+          return;
+        }
+        if (!execution) {
+          earlyResult = { execution: endedExecution, exitCode };
+          return;
+        }
+        dispose();
+        resolve(exitCode);
+      };
+
+      if (processTask) {
+        subscriptions.push(vscode.tasks.onDidEndTaskProcess(event => finish(event.execution, event.exitCode)));
+      } else {
+        subscriptions.push(vscode.tasks.onDidEndTask(event => finish(event.execution)));
+      }
+
+      void vscode.tasks.executeTask(taskModel.vscodeTask).then(startedExecution => {
+        execution = startedExecution;
+        if (earlyResult?.execution === startedExecution) {
+          finish(startedExecution, earlyResult.exitCode);
+        }
+      }, (error: unknown) => {
+        dispose();
+        reject(error);
+      });
+    });
+  }
+
+  async function runTaskSequence(sequence?: TaskSequence): Promise<void> {
+    if (!sequence) {
+      const sequences = treeProvider.getTaskSequences();
+      if (sequences.length === 0) {
+        vscode.window.showInformationMessage('No task sequences have been created.');
+        return;
+      }
+      const selected = await vscode.window.showQuickPick(
+        sequences.map(item => ({ label: item.name, description: `${item.taskIds.length} tasks`, item })),
+        { placeHolder: 'Select a task sequence to run' }
+      );
+      sequence = selected?.item;
+    }
+    if (!sequence) {
+      return;
+    }
+
+    await treeProvider.ensureTasksLoaded();
+    const tasksById = new Map(treeProvider.getTasks().map(task => [task.id, task]));
+    const missingTaskIds = sequence.taskIds.filter(taskId => !tasksById.has(taskId));
+    if (missingTaskIds.length > 0) {
+      vscode.window.showErrorMessage(
+        `Cannot run "${sequence.name}": ${missingTaskIds.length} task(s) are no longer available.`
+      );
+      return;
+    }
+
+    const sequenceTasks = sequence.taskIds
+      .map(taskId => tasksById.get(taskId))
+      .filter((task): task is TaskItemModel => task !== undefined);
+    try {
+      await runTasksSequentially(sequenceTasks, async task => {
+        const exitCode = await executeTaskAndWait(task);
+        const processTask = task.vscodeTask.execution instanceof vscode.ShellExecution ||
+          task.vscodeTask.execution instanceof vscode.ProcessExecution;
+        if (processTask && exitCode !== 0) {
+          throw new Error(`Task "${task.label}" ended with exit code ${exitCode ?? 'unknown'}.`);
+        }
+      });
+    } catch (error) {
+      vscode.window.showErrorMessage(`Task sequence "${sequence.name}" stopped: ${error}`);
+    }
+  }
+
   function stopSelectedTasks(selection: readonly TaskTreeItem[] = treeView.selection): void {
     const activeExecutions = new Set(treeProvider.getRunningTasks().map(task => task.execution));
     const selectedExecutions = new Set(
@@ -1413,6 +1830,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(selectionListener);
 
   void updateFilterContext().catch(error => console.error('Failed to update filter context:', error));
+  void updateViewModeContext().catch(error => console.error('Failed to update view mode context:', error));
 
   function scheduleTaskRefresh(uri?: vscode.Uri) {
     if (uri?.fsPath.split(path.sep).some(segment => segment.toLowerCase() === 'node_modules')) {
@@ -1460,6 +1878,93 @@ export function activate(context: vscode.ExtensionContext) {
       await treeProvider.reloadTasks();
       treeProvider.refresh();
       updateTaskbarItems();
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('taskdeck.createTaskSequence', async () => {
+      await treeProvider.ensureTasksLoaded();
+      let remainingTasks = treeProvider.getVisibleTasks();
+      if (remainingTasks.length < 2) {
+        vscode.window.showInformationMessage('At least two tasks are required to create a sequence.');
+        return;
+      }
+
+      const taskIds: string[] = [];
+      while (remainingTasks.length > 0) {
+        const items: TaskQuickPickItem[] = remainingTasks.map(task => ({
+          label: task.label,
+          description: [task.source, task.folderName].filter(Boolean).join(' - '),
+          taskId: task.id
+        }));
+        if (taskIds.length >= 2) {
+          items.unshift({ label: '$(check) Finish sequence', finishSequence: true });
+        }
+
+        const selected = await vscode.window.showQuickPick(items, {
+          placeHolder: taskIds.length === 0
+            ? 'Choose the first task in the sequence'
+            : `Choose task ${taskIds.length + 1} or finish the sequence`
+        });
+        if (!selected) {
+          return;
+        }
+        if (selected.finishSequence) {
+          break;
+        }
+        if (selected.taskId) {
+          taskIds.push(selected.taskId);
+          remainingTasks = remainingTasks.filter(task => task.id !== selected.taskId);
+        }
+      }
+
+      if (taskIds.length < 2) {
+        vscode.window.showErrorMessage('A task sequence must contain at least two tasks.');
+        return;
+      }
+
+      const enteredName = await vscode.window.showInputBox({
+        prompt: 'Name this task sequence',
+        placeHolder: 'Build and package'
+      });
+      if (enteredName === undefined) {
+        return;
+      }
+      const name = enteredName.trim();
+      if (!name) {
+        vscode.window.showErrorMessage('Enter a name for the task sequence.');
+        return;
+      }
+
+      try {
+        await treeProvider.addTaskSequence(name, taskIds);
+      } catch (error) {
+        console.error('Failed to save task sequence:', error);
+        vscode.window.showErrorMessage(`Failed to save task sequence: ${error}`);
+      }
+    }),
+    vscode.commands.registerCommand('taskdeck.runTaskSequence', async (item?: TaskTreeItem) => {
+      await runTaskSequence(item?.taskSequence);
+    }),
+    vscode.commands.registerCommand('taskdeck.deleteTaskSequence', async (item?: TaskTreeItem) => {
+      const sequence = item?.taskSequence;
+      if (!sequence) {
+        vscode.window.showErrorMessage('No task sequence selected.');
+        return;
+      }
+      const confirmation = await vscode.window.showWarningMessage(
+        `Delete task sequence "${sequence.name}"?`,
+        { modal: true },
+        'Delete'
+      );
+      if (confirmation === 'Delete') {
+        try {
+          await treeProvider.removeTaskSequence(sequence.id);
+        } catch (error) {
+          console.error('Failed to delete task sequence:', error);
+          vscode.window.showErrorMessage(`Failed to delete task sequence: ${error}`);
+        }
+      }
     })
   );
 

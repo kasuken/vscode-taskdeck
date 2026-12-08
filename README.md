@@ -45,13 +45,14 @@ TaskDeck provides a dedicated Activity Bar view container that brings all your V
 5. **Command Palette Integration**
    - "TaskDeck: Run Task…" command for quick task execution
    - Smart ordering: Favorites → Recents → All Tasks
-   - Visual icons distinguish task types
+   - Task icons distinguish Python, Java, batch, Ant, npm, and shell tasks
 
 6. **Status Bar Integration**
    - Shows running task status in status bar
    - Click to focus terminal
    - Success/failure indicators with exit codes
    - Auto-hides after task completion
+   - Pinned task buttons use `options.statusbar.color` from `.vscode/tasks.json` when set, for example `"#00ff2a"`
 
 7. **Context Menu Actions**
    - Run Task
@@ -77,11 +78,17 @@ TaskDeck provides a dedicated Activity Bar view container that brings all your V
 - History records one entry per run with its outcome, exit code, completion time, and duration.
 - **Open Task Definition** opens the corresponding `package.json`, `build.xml`, or workspace `tasks.json` when available.
 
+### Task Sequences
+
+- Use **TaskDeck: Create Task Sequence** to select tasks in execution order and save a named sequence for the current workspace.
+- Run a saved sequence from the **Task Sequences** group. Each task completes before the next starts; a process task with a non-zero or unknown exit code stops the sequence.
+
 ### Filtering
 
 - The filter searches task name, source, package/folder, and workspace.
 - While a filter is active, use the close icon in the view title or **TaskDeck: Clear Filter** to clear it.
 - Routine actions such as running a task, pinning, and favoriting do not interrupt with informational popups.
+- Switch between **List** and **Tree** from the view title. Tree mode groups tasks by workspace folder and keeps favorites and recently run tasks in those groups as well as their dedicated sections.
 
 ### New: Send to Taskbar
 
@@ -122,6 +129,10 @@ TaskDeck provides a dedicated Activity Bar view container that brings all your V
 - `TaskDeck: Stop Running Task` - Stop a selected running task
 - `TaskDeck: Run Selected Tasks` - Start all selected tasks
 - `TaskDeck: Stop Selected Tasks` - Stop all selected running tasks
+- `TaskDeck: View as Tree` - Group tasks by workspace folder
+- `TaskDeck: View as List` - Use the standard task categories
+- `TaskDeck: Create Task Sequence` - Save an ordered sequence of tasks for this workspace
+- `TaskDeck: Run Task Sequence` - Choose and run a saved sequence
 - `TaskDeck: Restart Running Task` - Restart a selected running task
 - `TaskDeck: Focus Task Terminal` - Focus the selected running task's terminal
 - `TaskDeck: Open Task Definition` - Open the source file for a task when available
@@ -136,9 +147,11 @@ This extension stores data in VS Code's global state:
 - `taskdeck.favorites` - List of favorite task IDs
 - `taskdeck.history` - Recent task execution history (last 20 entries)
 - `taskdeck.taskbarPinned` - List of task IDs pinned to the status bar
+- `taskdeck.taskSequences` - Named task sequences stored with the current workspace
 
 The `taskdeck.excludeSources` setting applies consistently to the tree, Quick Pick, and pinned status bar items.
 Npm scripts use their package's `packageManager` field first, then the nearest recognized lockfile, and finally npm.
+Taskbar colors can be configured per task in `.vscode/tasks.json` with `options.statusbar.color`.
 
 ## Known Issues
 
