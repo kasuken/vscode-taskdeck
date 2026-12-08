@@ -6,7 +6,11 @@ import * as vscode from 'vscode';
 import {
   createPackageScriptExecution,
   createStableTaskId,
+  getTaskIconName,
+  parseAntDefaultTarget,
+  parseTaskStatusBarColors,
   resolvePackageManager,
+  runTasksSequentially,
   TaskTreeProvider
 } from '../extension';
 
@@ -116,6 +120,53 @@ suite('TaskDeck task identity', () => {
     assert.strictEqual(execution.command, 'pnpm');
     assert.deepStrictEqual(execution.args, ['run', 'build; echo unsafe']);
     assert.strictEqual(execution.options?.cwd, 'C:\\workspace');
+  });
+
+  test('reads Ant default targets with either quote style', () => {
+    assert.strictEqual(parseAntDefaultTarget('<project name="demo" default=\'compile\'>'), 'compile');
+    assert.strictEqual(parseAntDefaultTarget('<project\n default = "build">'), 'build');
+    assert.strictEqual(parseAntDefaultTarget('<project name="demo">'), undefined);
+  });
+
+  test('creates an Ant default task that runs without a target argument', () => {
+    const provider = new TaskTreeProvider(new TestMemento());
+    const task = provider.createAntTask({
+      name: 'compile',
+      isDefault: true,
+      buildXmlPath: path.join(os.tmpdir(), 'build.xml'),
+      folderName: 'demo',
+      workspacePath: path.join(os.tmpdir(), 'demo')
+    });
+
+    assert.strictEqual(task.name, 'Default: compile');
+    assert.ok(task.execution instanceof vscode.ShellExecution);
+    assert.deepStrictEqual((task.execution as vscode.ShellExecution).args, []);
+  });
+
+  test('uses distinct icons for Python, batch, and Java tasks', () => {
+    const createTask = (command: string, args: string[] = []) => new vscode.Task(
+      { type: 'shell' },
+      vscode.TaskScope.Workspace,
+      command,
+      'test',
+      new vscode.ProcessExecution(command, args)
+    );
+
+    assert.strictEqual(getTaskIconName(createTask('python', ['script.py'])), 'symbol-method');
+    assert.strictEqual(getTaskIconName(createTask('cmd.exe', ['/c', 'build.bat'])), 'terminal');
+    assert.strictEqual(getTaskIconName(createTask('java', ['-jar', 'app.jar'])), 'symbol-class');
+  });
+
+  test('reads pinned task colors from JSONC task definitions', () => {
+    const colors = parseTaskStatusBarColors(`{
+      // VS Code task files allow comments and trailing commas.
+      "tasks": [{
+        "label": "devcontainer",
+        "options": { "statusbar": { "color": "#00ff2a" } }
+      },],
+    }`);
+
+    assert.strictEqual(colors.get('devcontainer'), '#00ff2a');
   });
 });
 
@@ -256,5 +307,32 @@ suite('TaskDeck execution history', () => {
       [['succeeded', 0, 2_500], ['terminated', undefined, 4_000]]
     );
     assert.strictEqual(provider.getRecentTaskEntries([provider.createTaskModel(task)])[0].historyEntry.status, 'terminated');
+  });
+});
+
+suite('TaskDeck task sequences', () => {
+  test('persists sequence names and task order in workspace state', async () => {
+    const workspaceState = new TestMemento();
+    const provider = new TaskTreeProvider(new TestMemento(), workspaceState);
+    await provider.addTaskSequence('Build and package', ['clean', 'build', 'package']);
+
+    const reopenedProvider = new TaskTreeProvider(new TestMemento(), workspaceState);
+    assert.deepStrictEqual(reopenedProvider.getTaskSequences().map(sequence => [sequence.name, sequence.taskIds]), [
+      ['Build and package', ['clean', 'build', 'package']]
+    ]);
+  });
+
+  test('runs sequence tasks in order and stops after a failure', async () => {
+    const completed: string[] = [];
+    await assert.rejects(
+      runTasksSequentially(['clean', 'build', 'package'], async task => {
+        completed.push(task);
+        if (task === 'build') {
+          throw new Error('build failed');
+        }
+      }),
+      /build failed/
+    );
+    assert.deepStrictEqual(completed, ['clean', 'build']);
   });
 });

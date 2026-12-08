@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 ### Added
-- **Tree view mode** — switch the Tasks view between the grouped list and a repository tree (repository > tasks), like the Source Control view. The choice is remembered.
+- **Tree view mode** — switch between a grouped list and a workspace tree, while keeping favorite and recent tasks in their workspace group.
+
+## [0.16.0] - 2026-12-08
+### Added
+- **Multi-select task actions** — select multiple tasks to run them together, or select running tasks to stop them together from the view title.
 
 ## [0.15.0] - 2026-11-04
 ### Added

@@ -1,177 +1,92 @@
 <div align="center">
-   <img src="img/logo.png" alt="TaskDeck Logo" style="max-width: 320px; height: auto; margin-bottom: 1em;" />
-   <br/>
+  <img src="img/logo.png" alt="TaskDeck logo" width="160">
+
+  # TaskDeck
+
+  **Your workspace tasks, ready when you are.**
+
+  Discover, organize, and run VS Code tasks from one side panel.
+
+  [Install from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=emanuelebartolesi.taskdeck) · [Report an issue](https://github.com/kasuken/vscode-taskdeck/issues)
 </div>
-
-A control center to manage and launch VS Code tasks with an elegant side panel interface.
-
 
 <div align="center">
-   <img src="img/demo.gif" alt="TaskDeck Demo" style="max-width: 100%; height: auto;" />
+  <img src="img/demo.gif" alt="TaskDeck demo showing tasks in the VS Code side panel">
 </div>
 
-## Features
+## What you can do
 
-TaskDeck provides a dedicated Activity Bar view container that brings all your VS Code tasks to your fingertips with powerful organization and management features:
+- **Find tasks in one place.** Browse VS Code tasks, package scripts, and Ant targets, including in multi-root workspaces.
+- **Keep the important ones close.** Reorder favorites, pin tasks to the status bar, and revisit recent runs.
+- **Run and monitor work.** Start tasks individually or as a selection; see running tasks and stop or restart them.
+- **Narrow the list.** Filter by task name, source, folder, or workspace, or open a task with Quick Pick.
+- **Get back to the source.** Open a task's `tasks.json`, `package.json`, or `build.xml` when available.
 
-### V1 Features
+> [!NOTE]
+> The tree view, task sequences, task-specific icons, Ant default task, and custom status-bar colors described below are on `main` and are not yet included in Marketplace release 0.16.0.
 
-1. **Task Explorer Side Panel**
-   - Dedicated Activity Bar icon with "TaskDeck" container
-   - Tree view showing all workspace tasks
-   - Task information displayed: name, source (npm, shell, workspace, etc.), and folder (in multi-root workspaces)
-   - One-click task execution
-   - Visual grouping: Favorites, Recent, and All Tasks
+## Get started
 
-2. **Favorites & Pinning**
-   - Mark tasks as favorites with a simple context menu action
-   - Favorites persist across VS Code sessions
-   - Favorites appear at the top of the task list with star icons
-   - Toggle favorite status with "TaskDeck: Toggle Favorite" command
+TaskDeck requires VS Code **1.106.0 or later**.
 
-3. **Recent Tasks History**
-   - Automatically tracks last 20 task executions
-   - Shows recently run tasks in a dedicated section
-   - Displays exit codes and timestamps
-   - Quick access to frequently used tasks
+1. Install [TaskDeck from the Marketplace](https://marketplace.visualstudio.com/items?itemName=emanuelebartolesi.taskdeck).
+2. Open a workspace containing VS Code tasks, `package.json` scripts, or Ant `build.xml` files.
+3. Select **TaskDeck** in the Activity Bar, then use the play button next to a task.
 
-4. **Search & Filter**
-   - Filter tasks by name, source, or folder
-   - "TaskDeck: Set Filter" command with input dialog
-   - Real-time filtering in tree view
-   - Case-insensitive search
+Use **TaskDeck: Run Task…** in the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) for quick access without opening the panel.
 
-5. **Command Palette Integration**
-   - "TaskDeck: Run Task…" command for quick task execution
-   - Smart ordering: Favorites → Recents → All Tasks
-   - Visual icons distinguish task types
+## Organize and run tasks
 
-6. **Status Bar Integration**
-   - Shows running task status in status bar
-   - Click to focus terminal
-   - Success/failure indicators with exit codes
-   - Auto-hides after task completion
+- **Favorites:** Select the star on a task. Reorder favorites with the arrow buttons or drag and drop.
+- **Status bar:** Select the pin action to add or remove a task button. Click the button to run it.
+- **Running tasks:** Use the Running group to stop or restart an execution, or open its terminal.
+- **Multiple tasks:** Ctrl/Cmd-click task rows, then use the view-title play or stop action.
+- **Filter:** Select the filter icon or run **TaskDeck: Set Filter**. Use **Clear Filter** to restore the full list.
+- **Views:** Switch between the standard list and a tree grouped by workspace folder with **TaskDeck: View as Tree** and **View as List**. In tree mode, favorites and recent tasks also remain in their workspace group.
+- **Sequences:** Run **TaskDeck: Create Task Sequence**, select at least two tasks in order, and name the sequence. Run it from the Task Sequences group or the Command Palette. Tasks run one after another; a process task with a non-zero or unknown exit code stops the sequence.
 
-7. **Context Menu Actions**
-   - Run Task
-   - Toggle Favorite
-   - Quick access from tree view
+TaskDeck discovers scripts in workspace `package.json` files and groups them by workspace and package. It uses the declared package manager or the nearest recognized npm, pnpm, Yarn, or Bun lockfile, falling back to npm. Ant projects with a default target also get a **Default** task that runs `ant` without a target argument. Tasks refresh when relevant workspace files or folders change.
 
-### New: npm Scripts Category
+## Configuration
 
-- Automatically detects all `package.json` files in your workspace and lists their scripts in a dedicated **"npm scripts"** group.
-- Shows extra context for each script: **folder** (relative path inside the workspace) and **workspace path**.
-- Scripts are executable like any other task with one click.
-- Built-in VS Code npm tasks are filtered out to avoid duplicates — TaskDeck shows enhanced npm entries instead.
-- Task lists refresh automatically when workspace task files, package manifests, Ant build files, or workspace folders change.
-- Script execution honors a package's `packageManager` field or the nearest npm, pnpm, Yarn, or Bun lockfile (falling back to npm).
-- Scripts are grouped by workspace and package so identically named scripts are easy to tell apart.
+Hide task sources with `taskdeck.excludeSources` in VS Code settings:
 
-### Running Tasks and History
+```json
+{
+  "taskdeck.excludeSources": ["extension", "shell"]
+}
+```
 
-- Active executions appear in a **Running** group, including multiple concurrent runs.
-- Stop or restart a running task from its row actions.
-- Focus the task's terminal from the running task menu. If VS Code does not expose a matching task terminal, TaskDeck focuses the active terminal.
-- History records one entry per run with its outcome, exit code, completion time, and duration.
-- **Open Task Definition** opens the corresponding `package.json`, `build.xml`, or workspace `tasks.json` when available.
+In the current development version, a task's pinned status-bar button can use a hex color from `.vscode/tasks.json`:
 
-### List and Tree Views
+```json
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build",
+      "type": "shell",
+      "command": "npm run build",
+      "options": {
+        "statusbar": { "color": "#00ff2a" }
+      }
+    }
+  ]
+}
+```
 
-- Use the **View as Tree** / **View as List** icon in the view title (like Source Control) to switch layouts.
-- **List** groups tasks by source; **Tree** groups them by repository (workspace folder) > tasks. Running, Favorites, Pinned and Recent stay at the top in both modes.
-- In Tree mode, favorites and recent tasks also remain in their repository group; a recent favorite appears in both Favorites and Recent.
-- The selected mode is remembered across sessions.
+Favorites, pins, and history persist in VS Code's global state. Task sequences are stored for the current workspace.
 
-### Filtering
+## Development
 
-- The filter searches task name, source, package/folder, and workspace.
-- While a filter is active, use the close icon in the view title or **TaskDeck: Clear Filter** to clear it.
-- Routine actions such as running a task, pinning, and favoriting do not interrupt with informational popups.
+Use Node.js 22 and npm. From the repository root:
 
-### New: Send to Taskbar
+```sh
+npm ci
+npm run compile
+npm test
+```
 
-- **Pin any task to the VS Code status bar (taskbar) for one-click access!**
-- Use the new **pin icon** (📌) inline action in the TaskDeck tree view to send a task to the taskbar, just like the run (▶️) and favorite (★) icons.
-- Pinned tasks appear as buttons in the VS Code status bar. Click to run instantly.
-- Right-click a task or use the inline pin icon to toggle pin/unpin.
-- Pinned tasks persist across VS Code sessions.
+`npm test` also compiles and runs ESLint before launching the VS Code extension tests. On Linux, run `xvfb-run -a npm test` when a display server is unavailable. To debug interactively, open the repository in VS Code and start the **Run Extension** launch configuration with `F5`.
 
-### New: Pinned Category in Tree
-
-- Pinned tasks now appear in a dedicated **Pinned** section in the tree, shown below **Favorites**.
-- Pinned tasks are excluded from **Recent** and source/repository groups, unless they are favorites in Tree mode.
-
-## Usage
-
-1. Click the TaskDeck icon in the Activity Bar to open the side panel
-2. Browse tasks organized by Running, Favorites, Pinned, Recent, and task source
-3. Use the **inline icons** next to each task:
-   - ▶️ Run Task
-   - ★ Toggle Favorite
-   - 📌 Send to Taskbar
-4. Pinned tasks appear as buttons in the VS Code status bar (bottom left)
-5. Click a status bar button to run the task instantly
-6. Right-click tasks for context menu options
-7. Use the filter icon to search for specific tasks
-8. Use Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and type "TaskDeck" to access all commands
-
-## Commands
-
-- `TaskDeck: Refresh Tasks` - Reload all tasks from workspace
-- `TaskDeck: Run Task…` - Open quick pick to select and run a task
-- `TaskDeck: Set Filter` - Filter visible tasks
-- `TaskDeck: Clear Filter` - Clear the active filter
-- `TaskDeck: View as Tree` / `TaskDeck: View as List` - Switch between the repository tree and the grouped list
-- `TaskDeck: Toggle Favorite` - Add/remove task from favorites
-- `TaskDeck: Run Task` - Run a specific task (context menu)
-- `TaskDeck: Send to Taskbar` - Pin/unpin a task to the VS Code status bar for quick access
-- `TaskDeck: Stop Running Task` - Stop a selected running task
-- `TaskDeck: Restart Running Task` - Restart a selected running task
-- `TaskDeck: Focus Task Terminal` - Focus the selected running task's terminal
-- `TaskDeck: Open Task Definition` - Open the source file for a task when available
-
-## Requirements
-
-- VS Code 1.106.0 or higher
-
-## Extension Settings
-
-This extension stores data in VS Code's global state:
-- `taskdeck.favorites` - List of favorite task IDs
-- `taskdeck.history` - Recent task execution history (last 20 entries)
-- `taskdeck.taskbarPinned` - List of task IDs pinned to the status bar
-
-The `taskdeck.excludeSources` setting applies consistently to the tree, Quick Pick, and pinned status bar items.
-Npm scripts use their package's `packageManager` field first, then the nearest recognized lockfile, and finally npm.
-
-## Known Issues
-
-None at this time.
-
-## Release Notes
-
-### 0.9.0
-
-Initial release of TaskDeck with all V1 features:
-- Task Explorer side panel
-- Favorites and pinning
-- Recent tasks history
-- Search and filter
-- Command palette integration
-- Status bar integration
-- Context menu actions
-
-### 0.11.0
-
-- Added "npm scripts" category with workspace/folder context.
-- Added "Pinned" category in the tree below Favorites.
-- Quick Pick updated with sections for Favorites, Pinned, Recent, npm scripts, and All Tasks.
-- Filtered out built-in npm tasks to avoid duplicates.
-
-### 0.10.0
-
-- Added "Send to Taskbar" feature with inline pin icon and status bar integration
-
----
-
-**Enjoy managing your tasks with TaskDeck!**
+[Changelog](CHANGELOG.md) · [License](LICENSE)

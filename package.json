@@ -122,6 +122,21 @@
         "icon": "$(list-flat)"
       },
       {
+        "command": "taskdeck.createTaskSequence",
+        "title": "TaskDeck: Create Task Sequence",
+        "icon": "$(list-ordered)"
+      },
+      {
+        "command": "taskdeck.runTaskSequence",
+        "title": "TaskDeck: Run Task Sequence",
+        "icon": "$(play)"
+      },
+      {
+        "command": "taskdeck.deleteTaskSequence",
+        "title": "TaskDeck: Delete Task Sequence",
+        "icon": "$(trash)"
+      },
+      {
         "command": "taskdeck.clearFilter",
         "title": "TaskDeck: Clear Filter",
         "icon": "$(close)"
@@ -129,6 +144,16 @@
       {
         "command": "taskdeck.stopTask",
         "title": "TaskDeck: Stop Running Task",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "taskdeck.runSelectedTasks",
+        "title": "TaskDeck: Run Selected Tasks",
+        "icon": "$(play)"
+      },
+      {
+        "command": "taskdeck.stopSelectedTasks",
+        "title": "TaskDeck: Stop Selected Tasks",
         "icon": "$(debug-stop)"
       },
       {
@@ -160,22 +185,47 @@
           "group": "navigation@1"
         },
         {
-          "command": "taskdeck.refreshTasks",
+          "command": "taskdeck.createTaskSequence",
           "when": "view == taskdeck.tasksView",
           "group": "navigation@2"
         },
         {
-          "command": "taskdeck.setFilter",
+          "command": "taskdeck.refreshTasks",
           "when": "view == taskdeck.tasksView",
           "group": "navigation@3"
         },
         {
+          "command": "taskdeck.setFilter",
+          "when": "view == taskdeck.tasksView",
+          "group": "navigation@4"
+        },
+        {
           "command": "taskdeck.clearFilter",
           "when": "view == taskdeck.tasksView && taskdeck.hasFilter",
-          "group": "navigation@4"
+          "group": "navigation@5"
+        },
+        {
+          "command": "taskdeck.runSelectedTasks",
+          "when": "view == taskdeck.tasksView && taskdeck.canRunSelection",
+          "group": "navigation"
+        },
+        {
+          "command": "taskdeck.stopSelectedTasks",
+          "when": "view == taskdeck.tasksView && taskdeck.canStopSelection",
+          "group": "navigation"
         }
       ],
       "view/item/context": [
+        {
+          "command": "taskdeck.runTaskSequence",
+          "when": "view == taskdeck.tasksView && viewItem == taskSequence",
+          "group": "inline@1"
+        },
+        {
+          "command": "taskdeck.deleteTaskSequence",
+          "when": "view == taskdeck.tasksView && viewItem == taskSequence",
+          "group": "1_taskdeck"
+        },
         {
           "command": "taskdeck.runTask",
           "when": "view == taskdeck.tasksView && viewItem == task",
@@ -315,7 +365,25 @@
           "when": "taskdeck.viewMode == tree"
         },
         {
+          "command": "taskdeck.createTaskSequence"
+        },
+        {
+          "command": "taskdeck.runTaskSequence"
+        },
+        {
+          "command": "taskdeck.deleteTaskSequence",
+          "when": "false"
+        },
+        {
           "command": "taskdeck.stopTask",
+          "when": "false"
+        },
+        {
+          "command": "taskdeck.runSelectedTasks",
+          "when": "false"
+        },
+        {
+          "command": "taskdeck.stopSelectedTasks",
           "when": "false"
         },
         {
@@ -342,14 +410,17 @@
     "test": "vscode-test"
   },
   "devDependencies": {
-    "@types/vscode": "^1.106.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "22.x",
+    "@types/vscode": "^1.106.0",
     "@typescript-eslint/eslint-plugin": "^8.39.0",
     "@typescript-eslint/parser": "^8.39.0",
-    "eslint": "^9.32.0",
-    "typescript": "^5.9.2",
     "@vscode/test-cli": "^0.0.11",
-    "@vscode/test-electron": "^2.5.2"
+    "@vscode/test-electron": "^2.5.2",
+    "eslint": "^9.32.0",
+    "typescript": "^5.9.2"
+  },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1"
   }
 }
