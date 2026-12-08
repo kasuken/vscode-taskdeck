@@ -1275,7 +1275,8 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
         continue;
       }
       const task = tasksById.get(historyEntry.taskId);
-      if (task && (includeFavorites || !this.favorites.includes(task.id)) && !this.taskbarPinned.has(task.id)) {
+      if (task && (includeFavorites && this.favorites.includes(task.id) ||
+        !this.favorites.includes(task.id) && !this.taskbarPinned.has(task.id))) {
         recent.push({ task, historyEntry });
       }
       if (recent.length === 10) {

@@ -246,6 +246,32 @@ suite('TaskDeck view mode', () => {
     assert.deepStrictEqual((await provider.getChildren(listRecent)).map(item => item.label), ['recent']);
     assert.ok(!listRoots.some(item => item.groupKind === 'repository'));
   });
+
+  test('keeps a pinned favorite in Recent and its repository in tree mode', async () => {
+    const provider = new TaskTreeProvider(new TestMemento());
+    const task = new vscode.Task(
+      { type: 'shell' },
+      vscode.TaskScope.Workspace,
+      'build',
+      'test',
+      new vscode.ShellExecution('echo build')
+    );
+    const model = provider.createTaskModel(task);
+    provider['tasks'] = [model];
+    provider['tasksLoaded'] = true;
+    const execution: vscode.TaskExecution = { task, terminate: () => undefined };
+    await provider.startTask(execution, 1_000);
+    await provider.finishTask(execution, 2_000);
+    await provider.toggleFavorite(model);
+    await provider.toggleTaskbarPin(model);
+    await provider.setViewMode('tree');
+
+    const roots = await provider.getChildren();
+    assert.deepStrictEqual(roots.map(item => item.label), ['Favorites', 'Recent', 'Global']);
+    for (const group of roots) {
+      assert.deepStrictEqual((await provider.getChildren(group)).map(item => item.taskId), [model.id]);
+    }
+  });
 });
 
 suite('TaskDeck execution history', () => {
