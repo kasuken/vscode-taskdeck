@@ -119,6 +119,110 @@ suite('TaskDeck task identity', () => {
   });
 });
 
+suite('TaskDeck view mode', () => {
+  test('defaults to list and persists the selected mode', async () => {
+    const memento = new TestMemento();
+    const provider = new TaskTreeProvider(memento);
+    assert.strictEqual(provider.getViewMode(), 'list');
+
+    await provider.setViewMode('tree');
+
+    assert.strictEqual(new TaskTreeProvider(memento).getViewMode(), 'tree');
+  });
+
+  test('keeps recent favorites in their repository with distinct tree item IDs', async () => {
+    const provider = new TaskTreeProvider(new TestMemento());
+    const folder: vscode.WorkspaceFolder = {
+      uri: vscode.Uri.file(path.join(os.tmpdir(), 'taskdeck-repository')),
+      name: 'taskdeck-repository',
+      index: 0
+    };
+    const makeTask = (name: string) => new vscode.Task(
+      { type: 'shell', name },
+      folder,
+      name,
+      'test',
+      new vscode.ShellExecution(`echo ${name}`)
+    );
+    const recentTask = makeTask('recent');
+    const favoriteTask = makeTask('favorite');
+    const bothTask = makeTask('both');
+    const pinnedTask = makeTask('pinned');
+    const models = [recentTask, favoriteTask, bothTask, pinnedTask].map(task => provider.createTaskModel(task));
+    provider['tasks'] = models;
+    provider['tasksLoaded'] = true;
+
+    for (const task of [recentTask, bothTask, pinnedTask]) {
+      const execution: vscode.TaskExecution = { task, terminate: () => undefined };
+      await provider.startTask(execution, 1_000);
+      await provider.finishTask(execution, 2_000);
+    }
+    await provider.toggleFavorite(models[1]);
+    await provider.toggleFavorite(models[2]);
+    await provider.toggleTaskbarPin(models[3]);
+    await provider.setViewMode('tree');
+
+    const roots = await provider.getChildren();
+    const favorites = roots.find(item => item.label === 'Favorites');
+    const recent = roots.find(item => item.label === 'Recent');
+    const repository = roots.find(item => item.groupKind === 'repository');
+    const pinned = roots.find(item => item.label === 'Pinned');
+    assert.ok(favorites && recent && repository && pinned);
+    const favoriteItems = await provider.getChildren(favorites);
+    const recentItems = await provider.getChildren(recent);
+    const repositoryItems = await provider.getChildren(repository);
+    const pinnedItems = await provider.getChildren(pinned);
+    assert.deepStrictEqual(favoriteItems.map(item => item.label), ['favorite', 'both']);
+    assert.deepStrictEqual(recentItems.map(item => item.label), ['both', 'recent']);
+    assert.deepStrictEqual(repositoryItems.map(item => item.label), ['recent', 'favorite', 'both']);
+    assert.deepStrictEqual(pinnedItems.map(item => item.label), ['pinned']);
+    const ids = [...favoriteItems, ...recentItems, ...repositoryItems, ...pinnedItems].map(item => item.id);
+    assert.strictEqual(new Set(ids).size, ids.length);
+    assert.deepStrictEqual(provider.getRecentTasks(models).map(task => task.label), ['recent']);
+
+    await provider.setFilter('both');
+    const filteredRoots = await provider.getChildren();
+    for (const group of filteredRoots) {
+      assert.deepStrictEqual((await provider.getChildren(group)).map(item => item.label), ['both']);
+    }
+    assert.strictEqual(filteredRoots.length, 3);
+
+    await provider.setFilter('');
+    await provider.setViewMode('list');
+    const listRoots = await provider.getChildren();
+    const listRecent = listRoots.find(item => item.label === 'Recent');
+    assert.ok(listRecent);
+    assert.deepStrictEqual((await provider.getChildren(listRecent)).map(item => item.label), ['recent']);
+    assert.ok(!listRoots.some(item => item.groupKind === 'repository'));
+  });
+
+  test('keeps a pinned favorite in Recent and its repository in tree mode', async () => {
+    const provider = new TaskTreeProvider(new TestMemento());
+    const task = new vscode.Task(
+      { type: 'shell' },
+      vscode.TaskScope.Workspace,
+      'build',
+      'test',
+      new vscode.ShellExecution('echo build')
+    );
+    const model = provider.createTaskModel(task);
+    provider['tasks'] = [model];
+    provider['tasksLoaded'] = true;
+    const execution: vscode.TaskExecution = { task, terminate: () => undefined };
+    await provider.startTask(execution, 1_000);
+    await provider.finishTask(execution, 2_000);
+    await provider.toggleFavorite(model);
+    await provider.toggleTaskbarPin(model);
+    await provider.setViewMode('tree');
+
+    const roots = await provider.getChildren();
+    assert.deepStrictEqual(roots.map(item => item.label), ['Favorites', 'Recent', 'Global']);
+    for (const group of roots) {
+      assert.deepStrictEqual((await provider.getChildren(group)).map(item => item.taskId), [model.id]);
+    }
+  });
+});
+
 suite('TaskDeck execution history', () => {
   test('records one completed history entry per concurrent execution', async () => {
     const memento = new TestMemento();

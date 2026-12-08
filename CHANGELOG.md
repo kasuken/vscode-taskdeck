@@ -1,5 +1,9 @@
 # Change Log
 
+## [Unreleased]
+### Added
+- **Tree view mode** — switch the Tasks view between the grouped list and a repository tree (repository > tasks), like the Source Control view. The choice is remembered.
+
 ## [0.15.0] - 2026-11-04
 ### Added
 - **Running tasks** — see active executions and stop or restart a task from the tree.

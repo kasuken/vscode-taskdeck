@@ -75,6 +75,13 @@ TaskDeck provides a dedicated Activity Bar view container that brings all your V
 - History records one entry per run with its outcome, exit code, completion time, and duration.
 - **Open Task Definition** opens the corresponding `package.json`, `build.xml`, or workspace `tasks.json` when available.
 
+### List and Tree Views
+
+- Use the **View as Tree** / **View as List** icon in the view title (like Source Control) to switch layouts.
+- **List** groups tasks by source; **Tree** groups them by repository (workspace folder) > tasks. Running, Favorites, Pinned and Recent stay at the top in both modes.
+- In Tree mode, favorites and recent tasks also remain in their repository group; a recent favorite appears in both Favorites and Recent.
+- The selected mode is remembered across sessions.
+
 ### Filtering
 
 - The filter searches task name, source, package/folder, and workspace.
@@ -92,7 +99,7 @@ TaskDeck provides a dedicated Activity Bar view container that brings all your V
 ### New: Pinned Category in Tree
 
 - Pinned tasks now appear in a dedicated **Pinned** section in the tree, shown below **Favorites**.
-- Pinned tasks are excluded from **Recent** and other source groups to avoid duplication.
+- Pinned tasks are excluded from **Recent** and source/repository groups, unless they are favorites in Tree mode.
 
 ## Usage
 
@@ -114,6 +121,7 @@ TaskDeck provides a dedicated Activity Bar view container that brings all your V
 - `TaskDeck: Run Task…` - Open quick pick to select and run a task
 - `TaskDeck: Set Filter` - Filter visible tasks
 - `TaskDeck: Clear Filter` - Clear the active filter
+- `TaskDeck: View as Tree` / `TaskDeck: View as List` - Switch between the repository tree and the grouped list
 - `TaskDeck: Toggle Favorite` - Add/remove task from favorites
 - `TaskDeck: Run Task` - Run a specific task (context menu)
 - `TaskDeck: Send to Taskbar` - Pin/unpin a task to the VS Code status bar for quick access

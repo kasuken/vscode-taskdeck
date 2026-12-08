@@ -2,7 +2,7 @@
   "name": "taskdeck",
   "displayName": "TaskDeck",
   "description": "A control center to manage and launch VS Code tasks.",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "icon": "img/logo.png",
   "repository": {
     "type": "git",
@@ -112,6 +112,16 @@
         "icon": "$(arrow-down)"
       },
       {
+        "command": "taskdeck.viewAsTree",
+        "title": "TaskDeck: View as Tree",
+        "icon": "$(list-tree)"
+      },
+      {
+        "command": "taskdeck.viewAsList",
+        "title": "TaskDeck: View as List",
+        "icon": "$(list-flat)"
+      },
+      {
         "command": "taskdeck.clearFilter",
         "title": "TaskDeck: Clear Filter",
         "icon": "$(close)"
@@ -140,19 +150,29 @@
     "menus": {
       "view/title": [
         {
+          "command": "taskdeck.viewAsTree",
+          "when": "view == taskdeck.tasksView && taskdeck.viewMode != tree",
+          "group": "navigation@1"
+        },
+        {
+          "command": "taskdeck.viewAsList",
+          "when": "view == taskdeck.tasksView && taskdeck.viewMode == tree",
+          "group": "navigation@1"
+        },
+        {
           "command": "taskdeck.refreshTasks",
           "when": "view == taskdeck.tasksView",
-          "group": "navigation"
+          "group": "navigation@2"
         },
         {
           "command": "taskdeck.setFilter",
           "when": "view == taskdeck.tasksView",
-          "group": "navigation"
+          "group": "navigation@3"
         },
         {
           "command": "taskdeck.clearFilter",
           "when": "view == taskdeck.tasksView && taskdeck.hasFilter",
-          "group": "navigation"
+          "group": "navigation@4"
         }
       ],
       "view/item/context": [
@@ -285,6 +305,14 @@
         {
           "command": "taskdeck.clearFilter",
           "when": "taskdeck.hasFilter"
+        },
+        {
+          "command": "taskdeck.viewAsTree",
+          "when": "taskdeck.viewMode != tree"
+        },
+        {
+          "command": "taskdeck.viewAsList",
+          "when": "taskdeck.viewMode == tree"
         },
         {
           "command": "taskdeck.stopTask",

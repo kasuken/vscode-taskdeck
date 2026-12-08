@@ -50,7 +50,12 @@ interface RunningTask {
   historyEntry: HistoryEntry;
 }
 
-type TaskGroupKind = 'npmScripts' | 'npmWorkspace' | 'npmPackage' | 'antTargets' | 'source' | 'running';
+type TaskGroupKind = 'npmScripts' | 'npmWorkspace' | 'npmPackage' | 'antTargets' | 'source' | 'running' | 'repository';
+
+export type ViewMode = 'list' | 'tree';
+
+const VIEW_MODE_STATE_KEY = 'taskdeck.viewMode';
+const NO_REPOSITORY_KEY = 'global';
 
 interface TaskQuickPickItem extends vscode.QuickPickItem {
   taskId?: string;
@@ -206,11 +211,79 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
   private tasksLoaded = false;
   private loadingTasks: Promise<void> | undefined;
   private reloadRequested = false;
+  private viewMode: ViewMode = 'list';
 
   constructor(private globalState: vscode.Memento) {
     this.loadFavorites();
     this.loadHistory();
     this.loadTaskbarPinned();
+    this.viewMode = this.globalState.get<ViewMode>(VIEW_MODE_STATE_KEY, 'list') === 'tree' ? 'tree' : 'list';
+  }
+
+  getViewMode(): ViewMode {
+    return this.viewMode;
+  }
+
+  async setViewMode(viewMode: ViewMode): Promise<void> {
+    if (this.viewMode === viewMode) {
+      return;
+    }
+    this.viewMode = viewMode;
+    await this.globalState.update(VIEW_MODE_STATE_KEY, viewMode);
+    this.refresh();
+  }
+
+  private getRepositoryKey(task: TaskItemModel): string {
+    const scope = task.vscodeTask.scope;
+    return scope && typeof scope !== 'number' ? scope.uri.fsPath : NO_REPOSITORY_KEY;
+  }
+
+  private createRepositoryGroups(tasks: TaskItemModel[]): TaskTreeItem[] {
+    const tasksByRepository = new Map<string, TaskItemModel[]>();
+    for (const task of tasks) {
+      const key = this.getRepositoryKey(task);
+      const repositoryTasks = tasksByRepository.get(key) ?? [];
+      repositoryTasks.push(task);
+      tasksByRepository.set(key, repositoryTasks);
+    }
+
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const order = (key: string): number => {
+      const index = folders.findIndex(folder => folder.uri.fsPath === key);
+      return index === -1 ? folders.length : index;
+    };
+
+    return Array.from(tasksByRepository.keys())
+      .sort((left, right) => order(left) - order(right) || left.localeCompare(right))
+      .map(key => {
+        const folder = folders.find(candidate => candidate.uri.fsPath === key);
+        const label = key === NO_REPOSITORY_KEY ? 'Global' : folder?.name ?? path.basename(key);
+        const group = new TaskTreeItem(label, vscode.TreeItemCollapsibleState.Expanded, 'group', undefined, {
+          groupKind: 'repository',
+          groupTasks: tasksByRepository.get(key)
+        });
+        group.id = `group-repository-${key}`;
+        group.iconPath = new vscode.ThemeIcon(key === NO_REPOSITORY_KEY ? 'globe' : 'repo');
+        if (folder) {
+          group.tooltip = folder.uri.fsPath;
+        }
+        return group;
+      });
+  }
+
+  private createRepositoryTaskItem(task: TaskItemModel): TaskTreeItem {
+    const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task);
+    item.id = `repository-${task.id}`;
+    const isPackageTask = task.source === 'npm script' || task.source === 'ant';
+    const packagePath = isPackageTask && task.folderName && task.folderName !== '.' ? task.folderName : undefined;
+    item.iconPath = new vscode.ThemeIcon(
+      task.source === 'npm script' ? 'package' : task.source === 'ant' ? 'symbol-event' : 'play-circle'
+    );
+    item.description = [task.source === 'npm script' ? task.packageManager ?? 'npm' : task.source, packagePath]
+      .filter(Boolean)
+      .join(' - ');
+    item.tooltip = this.getTaskTooltip(task);
+    return item;
   }
 
   refresh(): void {
@@ -582,7 +655,7 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
       }
 
       // Recent group
-      const recentTasks = this.getRecentTasks(allFilteredTasks);
+      const recentTasks = this.getRecentTasks(allFilteredTasks, this.viewMode === 'tree');
 
       if (recentTasks.length > 0) {
         const recentGroup = new TaskTreeItem('Recent', vscode.TreeItemCollapsibleState.Expanded, 'group');
@@ -593,6 +666,12 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
       // npm scripts group (only show if there are npm scripts)
       const recentIds = new Set(recentTasks.map(task => task.id));
       const pinnedIds = new Set(pinnedTasks.map(t => t.id));
+
+      if (this.viewMode === 'tree') {
+        const repositoryTasks = allFilteredTasks.filter(t => !pinnedIds.has(t.id));
+        result.push(...this.createRepositoryGroups(repositoryTasks));
+        return result;
+      }
       
       if (filteredNpmScripts.length > 0) {
         const npmScriptsToShow = filteredNpmScripts.filter(t => !this.favorites.includes(t.id) && !pinnedIds.has(t.id) && !recentIds.has(t.id));
@@ -679,6 +758,8 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
           item.iconPath = new vscode.ThemeIcon('loading~spin');
           return item;
         });
+      } else if (element.groupKind === 'repository') {
+        return (element.groupTasks ?? []).map(task => this.createRepositoryTaskItem(task));
       } else if (element.groupKind === 'npmScripts') {
         return this.createNpmWorkspaceGroups(element.groupTasks ?? []);
       } else if (element.groupKind === 'npmWorkspace') {
@@ -702,6 +783,9 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
         const favoriteTasks = this.getFavoriteTasks(allFilteredTasks);
         return favoriteTasks.map(task => {
           const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task);
+          if (this.viewMode === 'tree') {
+            item.id = `favorite-${task.id}`;
+          }
           item.contextValue = 'favoriteTask';
           item.iconPath = new vscode.ThemeIcon('star-full');
           return item;
@@ -714,10 +798,13 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
           return item;
         });
       } else if (element.label === 'Recent') {
-        const recentEntries = this.getRecentTaskEntries(allFilteredTasks);
+        const recentEntries = this.getRecentTaskEntries(allFilteredTasks, this.viewMode === 'tree');
 
         return recentEntries.map(({ task, historyEntry }) => {
           const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task, { historyEntry });
+          if (this.viewMode === 'tree') {
+            item.id = `recent-${task.id}`;
+          }
           item.iconPath = new vscode.ThemeIcon('history');
           item.description = `${task.source}${task.folderName ? ` - ${task.folderName}` : ''} - ${this.formatHistoryEntry(historyEntry)}`;
           item.tooltip = `${this.getTaskTooltip(task)}\n${this.formatHistoryEntry(historyEntry)}`;
@@ -945,11 +1032,11 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
       .filter((task): task is TaskItemModel => task !== undefined);
   }
 
-  getRecentTasks(tasks: TaskItemModel[]): TaskItemModel[] {
-    return this.getRecentTaskEntries(tasks).map(entry => entry.task);
+  getRecentTasks(tasks: TaskItemModel[], includeFavorites = false): TaskItemModel[] {
+    return this.getRecentTaskEntries(tasks, includeFavorites).map(entry => entry.task);
   }
 
-  getRecentTaskEntries(tasks: TaskItemModel[]): Array<{ task: TaskItemModel; historyEntry: HistoryEntry }> {
+  getRecentTaskEntries(tasks: TaskItemModel[], includeFavorites = false): Array<{ task: TaskItemModel; historyEntry: HistoryEntry }> {
     const tasksById = new Map(tasks.map(task => [task.id, task]));
     const runningTaskIds = new Set(this.getRunningTasks().map(task => task.task.id));
     const seen = new Set<string>();
@@ -963,7 +1050,8 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
         continue;
       }
       const task = tasksById.get(historyEntry.taskId);
-      if (task && !this.favorites.includes(task.id) && !this.taskbarPinned.has(task.id)) {
+      if (task && (includeFavorites && this.favorites.includes(task.id) ||
+        !this.favorites.includes(task.id) && !this.taskbarPinned.has(task.id))) {
         recent.push({ task, historyEntry });
       }
       if (recent.length === 10) {
@@ -1351,6 +1439,24 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   void updateFilterContext().catch(error => console.error('Failed to update filter context:', error));
+
+  async function updateViewModeContext(): Promise<void> {
+    await vscode.commands.executeCommand('setContext', 'taskdeck.viewMode', treeProvider.getViewMode());
+  }
+
+  void updateViewModeContext().catch(error => console.error('Failed to update view mode context:', error));
+
+  for (const viewMode of ['list', 'tree'] as const) {
+    context.subscriptions.push(
+      vscode.commands.registerCommand(
+        viewMode === 'tree' ? 'taskdeck.viewAsTree' : 'taskdeck.viewAsList',
+        async () => {
+          await treeProvider.setViewMode(viewMode);
+          await updateViewModeContext();
+        }
+      )
+    );
+  }
 
   function scheduleTaskRefresh(uri?: vscode.Uri) {
     if (uri?.fsPath.split(path.sep).some(segment => segment.toLowerCase() === 'node_modules')) {
