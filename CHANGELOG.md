@@ -1,5 +1,9 @@
 # Change Log
 
+## [0.16.0] - 2026-12-08
+### Added
+- **Multi-select task actions** — select multiple tasks to run them together, or select running tasks to stop them together from the view title.
+
 ## [0.15.0] - 2026-11-04
 ### Added
 - **Running tasks** — see active executions and stop or restart a task from the tree.
