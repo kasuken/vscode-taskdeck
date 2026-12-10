@@ -1636,7 +1636,8 @@ export function activate(context: vscode.ExtensionContext) {
   const treeView = vscode.window.createTreeView('taskdeck.tasksView', {
     treeDataProvider: treeProvider,
     dragAndDropController,
-    canSelectMany: true
+    canSelectMany: true,
+    showCollapseAll: true
   });
 
   // Status bar item

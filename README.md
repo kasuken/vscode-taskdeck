@@ -40,6 +40,7 @@ Use **TaskDeck: Run Task…** in the Command Palette (`Ctrl+Shift+P` / `Cmd+Shif
 - **Multiple tasks:** Ctrl/Cmd-click task rows, then use the view-title play or stop action.
 - **Filter:** Select the filter icon or run **TaskDeck: Set Filter**. Use **Clear Filter** to restore the full list.
 - **Views:** Switch between the standard list and a tree grouped by workspace folder with **TaskDeck: View as Tree** and **View as List**. In tree mode, favorites and recent tasks also remain in their workspace group.
+- **Collapse groups:** Use the **Collapse All** button in the Tasks view title to collapse all expanded groups.
 - **Sequences:** Run **TaskDeck: Create Task Sequence**, select at least two tasks in order, and name the sequence. Run it from the Task Sequences group or the Command Palette. Tasks run one after another; a process task with a non-zero or unknown exit code stops the sequence.
 
 In tree mode, tasks are also grouped under their workspace folder by the VS Code task group `build` or `test` and by each `[Group:<name>]` marker in their `detail`. A task appears in every matching group; tasks without a group stay directly under the workspace folder. For example:
