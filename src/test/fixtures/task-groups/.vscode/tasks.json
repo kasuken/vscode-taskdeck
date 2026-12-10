@@ -1,0 +1,24 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "taskdeck-group-fixture",
+      "type": "shell",
+      "command": "echo fixture",
+      "group": { "kind": "build", "isDefault": true },
+      "detail": "[Group:Fixture] [Group:Second]"
+    },
+    {
+      "type": "npm",
+      "script": "taskdeck-npm-fixture",
+      "group": "test",
+      "detail": "[Group:NpmFixture]"
+    },
+    {
+      "type": "npm",
+      "script": "build",
+      "group": "test",
+      "detail": "[Group:Configured]"
+    }
+  ]
+}

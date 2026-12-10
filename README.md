@@ -42,6 +42,20 @@ Use **TaskDeck: Run Task…** in the Command Palette (`Ctrl+Shift+P` / `Cmd+Shif
 - **Views:** Switch between the standard list and a tree grouped by workspace folder with **TaskDeck: View as Tree** and **View as List**. In tree mode, favorites and recent tasks also remain in their workspace group.
 - **Sequences:** Run **TaskDeck: Create Task Sequence**, select at least two tasks in order, and name the sequence. Run it from the Task Sequences group or the Command Palette. Tasks run one after another; a process task with a non-zero or unknown exit code stops the sequence.
 
+In tree mode, tasks are also grouped under their workspace folder by the VS Code task group `build` or `test` and by each `[Group:<name>]` marker in their `detail`. A task appears in every matching group; tasks without a group stay directly under the workspace folder. For example:
+
+```json
+{
+  "label": "build",
+  "type": "shell",
+  "command": "npm run build",
+  "group": "build",
+  "detail": "[Group:Frontend] [Group:Release]"
+}
+```
+
+This task appears in `build`, `Frontend`, and `Release`. Repeated identical names produce only one entry per group.
+
 TaskDeck discovers scripts in workspace `package.json` files and groups them by workspace and package. It uses the declared package manager or the nearest recognized npm, pnpm, Yarn, or Bun lockfile, falling back to npm. Ant projects with a default target also get a **Default** task that runs `ant` without a target argument. Tasks refresh when relevant workspace files or folders change.
 
 ## Configuration

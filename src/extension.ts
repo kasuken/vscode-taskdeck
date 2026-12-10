@@ -14,6 +14,7 @@ interface TaskItemModel {
   packageManager?: PackageManager;
   statusBarColor?: string;
   definitionUri?: vscode.Uri;
+  npmGroupNames?: string[];
   vscodeTask: vscode.Task;
 }
 
@@ -60,7 +61,7 @@ interface TaskSequence {
   taskIds: string[];
 }
 
-type TaskGroupKind = 'npmScripts' | 'npmWorkspace' | 'npmPackage' | 'antTargets' | 'source' | 'running' | 'repository' | 'sequences';
+type TaskGroupKind = 'npmScripts' | 'npmWorkspace' | 'npmPackage' | 'antTargets' | 'source' | 'running' | 'repository' | 'repositoryTaskGroup' | 'sequences';
 
 export type ViewMode = 'list' | 'tree';
 
@@ -433,9 +434,56 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
       });
   }
 
-  private createRepositoryTaskItem(task: TaskItemModel): TaskTreeItem {
+  private getTaskGroupNames(task: vscode.Task): Set<string> {
+    const names = new Set<string>();
+    const groupId = task.group?.id;
+    if (groupId === vscode.TaskGroup.Build.id || groupId === vscode.TaskGroup.Test.id) {
+      names.add(groupId);
+    }
+    for (const match of (task.detail ?? '').matchAll(/\[Group:([^\[\]]+)\]/g)) {
+      const name = match[1].trim();
+      if (name) {
+        names.add(name);
+      }
+    }
+    return names;
+  }
+
+  private createRepositoryTaskGroups(tasks: TaskItemModel[]): TaskTreeItem[] {
+    const groups = new Map<string, TaskItemModel[]>();
+    const ungrouped: TaskItemModel[] = [];
+
+    for (const task of tasks) {
+      const names = this.getTaskGroupNames(task.vscodeTask);
+      task.npmGroupNames?.forEach(name => names.add(name));
+      if (names.size === 0) {
+        ungrouped.push(task);
+      } else {
+        for (const name of names) {
+          const groupTasks = groups.get(name) ?? [];
+          groupTasks.push(task);
+          groups.set(name, groupTasks);
+        }
+      }
+    }
+
+    const items = Array.from(groups.entries())
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([name, groupTasks]) => {
+        const group = new TaskTreeItem(name, vscode.TreeItemCollapsibleState.Expanded, 'group', undefined, {
+          groupKind: 'repositoryTaskGroup',
+          groupTasks
+        });
+        group.id = `group-repository-task-${JSON.stringify([this.getRepositoryKey(groupTasks[0]), name])}`;
+        group.iconPath = new vscode.ThemeIcon('folder');
+        return group;
+      });
+    return [...items, ...ungrouped.map(task => this.createRepositoryTaskItem(task))];
+  }
+
+  private createRepositoryTaskItem(task: TaskItemModel, groupId?: string): TaskTreeItem {
     const item = new TaskTreeItem(task.label, vscode.TreeItemCollapsibleState.None, 'task', task);
-    item.id = `repository-${task.id}`;
+    item.id = groupId ? `repository-group-task-${JSON.stringify([groupId, task.id])}` : `repository-${task.id}`;
     const isPackageTask = task.source === 'npm script' || task.source === 'ant';
     const packagePath = isPackageTask && task.folderName && task.folderName !== '.' ? task.folderName : undefined;
     item.iconPath = new vscode.ThemeIcon(getTaskIconName(task.vscodeTask));
@@ -500,6 +548,7 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
       
       // Load npm scripts separately with enhanced workspace/folder info
       await Promise.all([this.loadNpmScripts(), this.loadAntTargets()]);
+      this.applyNpmTaskGroups(allTasks);
       await this.migrateLegacyTaskIds();
       this.tasksLoaded = true;
     } catch (error) {
@@ -535,6 +584,36 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
       return vscode.workspace.workspaceFolders[0].uri.fsPath;
     }
     return undefined;
+  }
+
+  private applyNpmTaskGroups(tasks: vscode.Task[]): void {
+    const groupsByScript = new Map<string, Set<string>>();
+    for (const task of tasks) {
+      if (task.source !== 'npm' || typeof task.definition.script !== 'string') {
+        continue;
+      }
+      const workspacePath = this.getTaskWorkspacePath(task);
+      if (!workspacePath || (task.definition.path !== undefined && typeof task.definition.path !== 'string')) {
+        continue;
+      }
+      const packagePath = path.resolve(workspacePath, task.definition.path ?? '');
+      const key = JSON.stringify([workspacePath, packagePath, task.definition.script]);
+      const names = groupsByScript.get(key) ?? new Set<string>();
+      this.getTaskGroupNames(task).forEach(name => names.add(name));
+      groupsByScript.set(key, names);
+    }
+    for (const task of this.npmScriptTasks) {
+      if (!task.workspacePath || typeof task.vscodeTask.definition.script !== 'string' ||
+          typeof task.vscodeTask.definition.path !== 'string') {
+        continue;
+      }
+      const key = JSON.stringify([
+        task.workspacePath,
+        path.resolve(task.vscodeTask.definition.path),
+        task.vscodeTask.definition.script
+      ]);
+      task.npmGroupNames = Array.from(groupsByScript.get(key) ?? []);
+    }
   }
 
   async loadNpmScripts(): Promise<void> {
@@ -973,7 +1052,9 @@ export class TaskTreeProvider implements vscode.TreeDataProvider<TaskTreeItem> {
           return item;
         });
       } else if (element.groupKind === 'repository') {
-        return (element.groupTasks ?? []).map(task => this.createRepositoryTaskItem(task));
+        return this.createRepositoryTaskGroups(element.groupTasks ?? []);
+      } else if (element.groupKind === 'repositoryTaskGroup') {
+        return (element.groupTasks ?? []).map(task => this.createRepositoryTaskItem(task, element.id));
       } else if (element.groupKind === 'sequences') {
         return this.getTaskSequences().map(sequence => {
           const item = new TaskTreeItem(sequence.name, vscode.TreeItemCollapsibleState.None, 'sequence', undefined, {
