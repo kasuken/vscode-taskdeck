@@ -1,5 +1,9 @@
 # Change Log
 
+## [0.18.1] - 2026-12-10
+### Added
+- **Collapse All** — collapse expanded groups using the Tasks view title button.
+
 ## [0.18.0] - 2026-12-09
 ### Added
 - **Tree task groups** — organize tasks under each workspace folder using VS Code build/test groups and `[Group:<name>]` markers in task details.
